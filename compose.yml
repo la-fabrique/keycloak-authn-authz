@@ -1,0 +1,121 @@
+name: iam-poc
+
+services:
+  # ── PostgreSQL — shared by Keycloak and OpenFGA ───────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_MULTIPLE_DATABASES: keycloak,openfga
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/init-multi-db.sh:/docker-entrypoint-initdb.d/init-multi-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Keycloak ──────────────────────────────────────────────────────────────
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.1
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: postgres
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: keycloak
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && printf 'GET /realms/master HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"realm\"' <(timeout 3 cat <&3) || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  keycloak-seed:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.seed
+    entrypoint: ["/bin/bash", "/seed/seed.sh"]
+    environment:
+      KC_URL: http://keycloak:8080
+    volumes:
+      - ./packages/keycloak:/seed:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # ── OpenFGA ───────────────────────────────────────────────────────────────
+  openfga-migrate:
+    image: openfga/openfga:latest
+    command: migrate
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://postgres:postgres@postgres:5432/openfga?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  openfga:
+    image: openfga/openfga:latest
+    command: run
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://postgres:postgres@postgres:5432/openfga?sslmode=disable
+    ports:
+      - "8082:8080"
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+
+  openfga-seed:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.seed
+    entrypoint: ["/bin/bash", "/seed/seed.sh"]
+    environment:
+      FGA_URL: http://openfga:8080
+    volumes:
+      - ./packages/openfga:/seed:ro
+    depends_on:
+      openfga:
+        condition: service_started
+
+  # ── APISIX Gateway ────────────────────────────────────────────────────────
+  apisix:
+    image: apache/apisix:3.9.0-debian
+    ports:
+      - "9080:9080"
+    volumes:
+      - ./packages/apisix-gateway/conf/config.yaml:/usr/local/apisix/conf/config.yaml:ro
+      - ./packages/apisix-gateway/conf/apisix.yaml:/usr/local/apisix/conf/apisix.yaml:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+      openfga-seed:
+        condition: service_completed_successfully
+
+  # ── API TypeScript ────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: packages/api/Dockerfile
+    environment:
+      JWKS_URI: http://keycloak:8080/realms/poc/protocol/openid-connect/certs
+      JWT_AUDIENCE: poc-client
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

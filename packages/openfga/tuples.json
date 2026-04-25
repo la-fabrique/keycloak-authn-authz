@@ -1,0 +1,8 @@
+[
+  { "user": "user:paul",                "relation": "member", "object": "group:groupe"      },
+  { "user": "user:yvette",             "relation": "member", "object": "group:groupe"      },
+  { "user": "group:groupe#member",      "relation": "member", "object": "group:grandgroupe" },
+  { "user": "user:jean",                "relation": "owner",  "object": "document:X"        },
+  { "user": "group:grandgroupe#member", "relation": "reader", "object": "document:X"        },
+  { "user": "user:yvette",             "relation": "editor", "object": "document:X"        }
+]

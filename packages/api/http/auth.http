@@ -1,0 +1,37 @@
+### ============================================================
+### POC IAM/FGA — Keycloak Authentication
+### ============================================================
+### Prérequis: REST Client VSCode extension
+### Doc: Authorization Code Flow — obtenir un token JWT
+###
+### ÉTAPES:
+### 1. Ouvrir dans un navigateur :
+###    http://localhost:8080/realms/poc/protocol/openid-connect/auth
+###      ?client_id=poc-client
+###      &response_type=code
+###      &redirect_uri=http://localhost:9080/callback
+###      &scope=openid
+###
+### 2. Se connecter avec jean/password (ou paul ou yvette)
+###
+### 3. Copier le paramètre `code` depuis l'URL de redirection
+###    (ex: http://localhost:9080/callback?code=XXXX&session_state=...)
+###
+### 4. Remplacer @code ci-dessous et exécuter la requête token
+
+@code = PASTE_CODE_HERE
+
+### Exchange authorization code for JWT
+# @name tokenResponse
+POST http://localhost:8080/realms/poc/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code
+&client_id=poc-client
+&code={{code}}
+&redirect_uri=http://localhost:9080/callback
+
+###
+### Après exécution, copier access_token de la réponse JSON
+### et le coller dans @token_jean / @token_paul / @token_yvette
+### dans documents.http

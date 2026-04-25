@@ -1,0 +1,180 @@
+### ============================================================
+### POC IAM/FGA — Scénario : Accès différencié par rôle ReBAC
+### ============================================================
+###
+### Modèle de droits (OpenFGA) :
+###   jean  → owner  de document:X  (implique editor + reader)
+###   paul  → member de group:groupe → member de group:grandgroupe
+###           → reader de document:X (via héritage)   ✗ editor
+###   yvette→ member de group:groupe + editor direct de document:X
+###
+### Architecture : Client → APISIX (9080) → API (3000)
+###                          ↕ openid-connect plugin    ↕ verifyJwt
+###                       Keycloak (8080)          OpenFGA (8082)
+###
+### Prérequis : docker compose up --build (attendre ~40s)
+###
+### ORDRE D'EXÉCUTION : respecter les étapes 1→2→3 avant les suivantes
+### (les tokens sont capturés automatiquement via @name)
+### ============================================================
+
+@kc     = http://localhost:8080/realms/poc/protocol/openid-connect/token
+@gw     = http://localhost:9080
+@fga    = http://localhost:8082
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 1 — Authentification : jean (owner de document:X)
+### Attendu : 200 + access_token JWT signé par Keycloak
+### Utilise le grant "password" (directAccessGrantsEnabled=true)
+### ──────────────────────────────────────────────────────────
+# @name jean
+POST {{kc}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=poc-client&client_secret=poc-secret&username=jean&password=password&scope=openid
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 2 — Authentification : paul (reader via groupe)
+### Attendu : 200 + access_token JWT
+### ──────────────────────────────────────────────────────────
+# @name paul
+POST {{kc}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=poc-client&client_secret=poc-secret&username=paul&password=password&scope=openid
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 3 — Authentification : yvette (editor de document:X)
+### Attendu : 200 + access_token JWT
+### ──────────────────────────────────────────────────────────
+# @name yvette
+POST {{kc}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=poc-client&client_secret=poc-secret&username=yvette&password=password&scope=openid
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 4a — Sanity check : OpenFGA store créé par le seed
+### Attendu : 200 + tableau stores contenant "poc-store"
+### ──────────────────────────────────────────────────────────
+GET {{fga}}/stores
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 4b — Sanity check : Keycloak OIDC discovery
+### Attendu : 200 + document de découverte OIDC
+### ──────────────────────────────────────────────────────────
+GET http://localhost:8080/realms/poc/.well-known/openid-configuration
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 5 — jean lit document:X
+###
+### Flux : jean → APISIX (openid-connect plugin valide JWT)
+###        → serverless-pre-function → OpenFGA check "reader"
+###        → API retourne le document
+###
+### Droits : jean est owner → owner implique editor → editor implique reader ✓
+### Attendu : 200 OK + corps JSON du document X
+### ──────────────────────────────────────────────────────────
+GET {{gw}}/documents/X
+Authorization: Bearer {{jean.response.body.access_token}}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 6 — paul lit document:X (héritage de groupe)
+###
+### Héritage : user:paul → member de group:groupe
+###            group:groupe#member → member de group:grandgroupe
+###            group:grandgroupe#member → reader de document:X
+###
+### Attendu : 200 OK (OpenFGA résout la chaîne d'héritage)
+### ──────────────────────────────────────────────────────────
+GET {{gw}}/documents/X
+Authorization: Bearer {{paul.response.body.access_token}}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 7 — paul tente d'éditer document:X (accès refusé)
+###
+### paul n'a que le droit "reader" (via groupe), pas "editor"
+### APISIX vérifie la relation "editor" dans OpenFGA → false
+###
+### Attendu : 403 Forbidden (refusé par APISIX avant l'API)
+### ──────────────────────────────────────────────────────────
+PUT {{gw}}/documents/X
+Authorization: Bearer {{paul.response.body.access_token}}
+Content-Type: application/json
+
+{
+  "titre": "Tentative de modification par Paul",
+  "contenu": "Paul essaie d'écrire malgré l'absence de droit editor."
+}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 8 — yvette édite document:X (editor direct)
+###
+### Tuples : user:yvette → editor de document:X (tuple direct)
+###          editor implique reader (par le modèle union)
+### APISIX vérifie "editor" → true → laisse passer vers l'API
+###
+### Attendu : 200 OK + document mis à jour en réponse
+### ──────────────────────────────────────────────────────────
+PUT {{gw}}/documents/X
+Authorization: Bearer {{yvette.response.body.access_token}}
+Content-Type: application/json
+
+{
+  "titre": "Rapport Annuel 2024 (mis à jour)",
+  "contenu": "Contenu révisé par Yvette, editrice autorisée."
+}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 9 — paul tente de lire document:Y (aucun droit)
+###
+### Aucun tuple ne relie paul (ou ses groupes) à document:Y
+### OpenFGA retourne allowed: false → APISIX coupe à 403
+###
+### Attendu : 403 Forbidden
+### ──────────────────────────────────────────────────────────
+GET {{gw}}/documents/Y
+Authorization: Bearer {{paul.response.body.access_token}}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 10 — jean liste tous les documents (auth seule)
+###
+### La route GET /documents n'a pas de check FGA dans APISIX,
+### seulement la validation JWT (openid-connect plugin).
+### Tout utilisateur authentifié peut lister.
+###
+### Attendu : 200 OK + tableau de tous les documents
+### ──────────────────────────────────────────────────────────
+GET {{gw}}/documents
+Authorization: Bearer {{jean.response.body.access_token}}
+
+###
+
+### ──────────────────────────────────────────────────────────
+### ÉTAPE 11 — Requête sans token (non authentifié)
+###
+### APISIX rejette avant même d'atteindre l'API ou OpenFGA
+###
+### Attendu : 401 Unauthorized
+### ──────────────────────────────────────────────────────────
+GET {{gw}}/documents/X

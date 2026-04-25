@@ -1,0 +1,63 @@
+### ============================================================
+### POC IAM/FGA — Tests des scénarios ReBAC
+### ============================================================
+### Remplacer @token_jean / @token_paul / @token_yvette
+### par les tokens obtenus via auth.http
+
+@base = http://localhost:9080
+
+@token_jean   = PASTE_JEAN_TOKEN_HERE
+@token_paul   = PASTE_PAUL_TOKEN_HERE
+@token_yvette = PASTE_YVETTE_TOKEN_HERE
+
+### ── Scénario 1: Jean lit document:X ─────────────────────────
+### Attendu: 200 OK (jean est owner → reader)
+GET {{base}}/documents/X
+Authorization: Bearer {{token_jean}}
+
+###
+
+### ── Scénario 2: Paul lit document:X ─────────────────────────
+### Attendu: 200 OK (paul membre groupe → grandgroupe → reader)
+GET {{base}}/documents/X
+Authorization: Bearer {{token_paul}}
+
+###
+
+### ── Scénario 3: Paul tente d'éditer document:X ──────────────
+### Attendu: 403 Forbidden (paul n'est pas editor)
+PUT {{base}}/documents/X
+Authorization: Bearer {{token_paul}}
+Content-Type: application/json
+
+{
+  "titre": "Tentative de modification par Paul",
+  "contenu": "Paul essaie d'écrire..."
+}
+
+###
+
+### ── Scénario 4: Yvette édite document:X ─────────────────────
+### Attendu: 200 OK (yvette est editor direct)
+PUT {{base}}/documents/X
+Authorization: Bearer {{token_yvette}}
+Content-Type: application/json
+
+{
+  "titre": "Rapport Annuel (édité par Yvette)",
+  "contenu": "Contenu mis à jour par Yvette LEditrice."
+}
+
+###
+
+### ── Scénario 5: Paul lit document:Y ─────────────────────────
+### Attendu: 403 Forbidden (paul n'a aucun droit sur document:Y)
+GET {{base}}/documents/Y
+Authorization: Bearer {{token_paul}}
+
+###
+
+### ── Scénario 6: Jean lit la liste ───────────────────────────
+### Attendu: 200 OK (authentifié, pas de FGA check sur la liste)
+GET {{base}}/documents
+Authorization: Bearer {{token_jean}}

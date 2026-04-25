@@ -1,0 +1,18 @@
+apisix:
+  node_listen:
+    - port: 9080
+  enable_admin: false
+
+deployment:
+  role: data_plane
+  role_data_plane:
+    config_provider: yaml
+
+plugins:
+  - openid-connect
+  - serverless-pre-function
+  - proxy-rewrite
+
+plugin_attr:
+  openid-connect:
+    timeout: 10

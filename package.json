@@ -1,0 +1,16 @@
+{
+  "name": "keycloak-authn-authz",
+  "version": "1.0.0",
+  "description": "POC IAM/FGA with Keycloak, OpenFGA and APISIX Gateway",
+  "license": "ISC",
+  "author": "Deka",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "docker:up": "docker compose up --build"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
